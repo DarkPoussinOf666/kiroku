@@ -155,7 +155,13 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
     setLogSeason(String(item.currentSeason || 1));
     setLogEpisode(String((item.currentEpisode || 0) + 1));
     setLogVolume(String(item.currentVolume || 1));
-    setLogChapter(String((item.currentChapter || 0) + 1));
+    setLogChapter(
+      item.mediaType === 'book'
+        ? item.currentChapter > 0
+          ? String(item.currentChapter + 1)
+          : ''
+        : String((item.currentChapter || 0) + 1)
+    );
     setLogPage(item.currentPage ? String(item.currentPage) : '');
     setLogTitle('');
     setLogNote('');
@@ -288,8 +294,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
       if (p.workStatus) setWorkStatus(p.workStatus);
       if (p.releaseDate) setReleaseDate(p.releaseDate);
       if (p.releaseYear) setReleaseYear(p.releaseYear);
-      if (p.creator && !creator) setCreator(p.creator);
-      else if (p.creator) setCreator(p.creator);
+      if (p.creator) setCreator(p.creator);
       if (p.genres) setGenres(p.genres);
       if (p.synopsis) setSynopsis(p.synopsis);
       if (p.coverUrl && !coverUrl) setCoverUrl(p.coverUrl);

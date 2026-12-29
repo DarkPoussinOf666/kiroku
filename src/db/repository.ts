@@ -41,6 +41,20 @@ export async function listMediaItemsForUser(uid: string) {
   }
 }
 
+export async function getMediaItemForUser(uid: string, itemId: number) {
+  try {
+    const rows = await db
+      .select()
+      .from(mediaItems)
+      .where(and(eq(mediaItems.id, itemId), eq(mediaItems.userUid, uid)))
+      .limit(1);
+    return rows[0] || null;
+  } catch (error) {
+    console.error('Database query failed in getMediaItemForUser:', error);
+    throw new Error('Impossible de charger cet ouvrage.', { cause: error });
+  }
+}
+
 export interface CreateMediaPayload {
   mediaType: string;
   status?: string;
@@ -277,19 +291,43 @@ export async function createUnitLogForUser(uid: string, payload: CreateUnitLogPa
       };
 
       if (payload.unitType === 'episode') {
-        if (payload.seasonNumber != null) itemUpdates.currentSeason = payload.seasonNumber;
-        if (payload.episodeNumber != null) itemUpdates.currentEpisode = payload.episodeNumber;
+        const nextSeason = payload.seasonNumber ?? parent.currentSeason;
+        const nextEpisode = payload.episodeNumber ?? parent.currentEpisode;
+        if (
+          nextSeason > parent.currentSeason ||
+          (nextSeason === parent.currentSeason && nextEpisode > parent.currentEpisode)
+        ) {
+          itemUpdates.currentSeason = nextSeason;
+          itemUpdates.currentEpisode = nextEpisode;
+        }
       } else if (payload.unitType === 'chapter') {
-        if (payload.volumeNumber != null) itemUpdates.currentVolume = payload.volumeNumber;
-        if (payload.chapterNumber != null) itemUpdates.currentChapter = payload.chapterNumber;
+        if (payload.volumeNumber != null && payload.volumeNumber > parent.currentVolume) {
+          itemUpdates.currentVolume = payload.volumeNumber;
+        }
+        if (payload.chapterNumber != null && payload.chapterNumber > parent.currentChapter) {
+          itemUpdates.currentChapter = payload.chapterNumber;
+        }
+        if (payload.pageNumber != null && payload.pageNumber > parent.currentPage) {
+          itemUpdates.currentPage = payload.pageNumber;
+        }
       } else if (payload.unitType === 'reading_session') {
-        if (payload.pageNumber != null) itemUpdates.currentPage = payload.pageNumber;
+        if (payload.pageNumber != null && payload.pageNumber > parent.currentPage) {
+          itemUpdates.currentPage = payload.pageNumber;
+        }
+        if (payload.chapterNumber != null && payload.chapterNumber > parent.currentChapter) {
+          itemUpdates.currentChapter = payload.chapterNumber;
+        }
       } else if (payload.unitType === 'movie_watch') {
         itemUpdates.status = 'completed';
         itemUpdates.completedAt = payload.trackedDate;
         if (payload.rating != null && parent.overallRating == null) {
           itemUpdates.overallRating = payload.rating;
         }
+      }
+
+      if (parent.status === 'planned' && payload.unitType !== 'movie_watch') {
+        itemUpdates.status = 'in_progress';
+        itemUpdates.startedAt = parent.startedAt || payload.trackedDate;
       }
 
       await db

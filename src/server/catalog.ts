@@ -7,14 +7,11 @@ import type {
   WorkStatus,
 } from '../types/media.ts';
 
-interface CacheEntry<T> {
-  expiresAt: number;
-  value: T;
-}
+import { BoundedTtlCache } from './cache.ts';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const searchCache = new Map<string, CacheEntry<CatalogSearchResult[]>>();
-const guideCache = new Map<string, CacheEntry<SeriesGuideResponse>>();
+const searchCache = new BoundedTtlCache<CatalogSearchResult[]>(200, CACHE_TTL_MS);
+const guideCache = new BoundedTtlCache<SeriesGuideResponse>(200, CACHE_TTL_MS);
 
 async function fetchJsonSafe<T = any>(
   url: string,
@@ -424,8 +421,8 @@ export async function searchOfficialCatalog(
 
   const cacheKey = `${mediaType}:${trimmed.toLowerCase()}`;
   const cached = searchCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
+  if (cached) {
+    return cached;
   }
 
   let results: CatalogSearchResult[] = [];
@@ -445,10 +442,7 @@ export async function searchOfficialCatalog(
   }
 
   if (results.length > 0) {
-    searchCache.set(cacheKey, {
-      value: results,
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    });
+    searchCache.set(cacheKey, results);
   }
 
   return results;
@@ -478,8 +472,8 @@ export async function fetchTvMazeSeriesGuide(externalId: string): Promise<Series
   if (!/^\d+$/.test(externalId)) return null;
 
   const cached = guideCache.get(externalId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
+  if (cached) {
+    return cached;
   }
 
   const rawEpisodes = await fetchJsonSafe<any[]>(
@@ -510,10 +504,7 @@ export async function fetchTvMazeSeriesGuide(externalId: string): Promise<Series
     episodes,
   };
 
-  guideCache.set(externalId, {
-    value: guide,
-    expiresAt: Date.now() + CACHE_TTL_MS,
-  });
+  guideCache.set(externalId, guide);
 
   return guide;
 }

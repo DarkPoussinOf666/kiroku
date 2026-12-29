@@ -10,7 +10,7 @@ interface WeeklyJournalChartProps {
   darkMode: boolean;
 }
 
-type ChartMetric = 'total' | 'episodes' | 'chapters';
+type ChartMetric = 'total' | 'episodes' | 'chapters' | 'other';
 
 interface DayBucket {
   date: string; // YYYY-MM-DD
@@ -18,6 +18,8 @@ interface DayBucket {
   fullLabel: string; // e.g. "vendredi 13 nov."
   episodes: number;
   chapters: number;
+  readingSessions: number;
+  movies: number;
   total: number;
 }
 
@@ -84,6 +86,8 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
         fullLabel: fullFormatter.format(d),
         episodes: 0,
         chapters: 0,
+        readingSessions: 0,
+        movies: 0,
         total: 0,
       };
       buckets.push(bucket);
@@ -104,11 +108,18 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
 
       if (log.unitType === 'episode') {
         target.episodes += 1;
-        target.total += 1;
-      } else if (log.unitType === 'chapter' || log.chapterNumber != null) {
+      } else if (log.unitType === 'chapter') {
         target.chapters += 1;
-        target.total += 1;
+      } else if (log.unitType === 'reading_session') {
+        target.readingSessions += 1;
+      } else if (log.unitType === 'movie_watch') {
+        target.movies += 1;
+      } else if (log.chapterNumber != null) {
+        target.chapters += 1;
       }
+
+      target.total =
+        target.episodes + target.chapters + target.readingSessions + target.movies;
     }
 
     return buckets;
@@ -117,8 +128,16 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
   const weekSummary = useMemo(() => {
     const totalEpisodes = d3.sum(weeklyData, (d) => d.episodes);
     const totalChapters = d3.sum(weeklyData, (d) => d.chapters);
-    const grandTotal = totalEpisodes + totalChapters;
-    return { totalEpisodes, totalChapters, grandTotal };
+    const totalReadingSessions = d3.sum(weeklyData, (d) => d.readingSessions);
+    const totalMovies = d3.sum(weeklyData, (d) => d.movies);
+    const grandTotal = totalEpisodes + totalChapters + totalReadingSessions + totalMovies;
+    return {
+      totalEpisodes,
+      totalChapters,
+      totalReadingSessions,
+      totalMovies,
+      grandTotal,
+    };
   }, [weeklyData]);
 
   const height = 228;
@@ -127,6 +146,7 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
   const getValue = (d: DayBucket): number => {
     if (metric === 'episodes') return d.episodes;
     if (metric === 'chapters') return d.chapters;
+    if (metric === 'other') return d.readingSessions + d.movies;
     return d.total;
   };
 
@@ -191,6 +211,10 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
   const axisTextColor = darkMode ? '#8FA098' : '#65726B';
   const pointFill = darkMode ? '#181F1C' : '#FFFFFF';
 
+  const inspectedOther = inspectedBucket
+    ? inspectedBucket.readingSessions + inspectedBucket.movies
+    : 0;
+
   return (
     <section
       aria-label="Rythme quotidien sur les 7 derniers jours"
@@ -208,15 +232,22 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
             <span>{weekSummary.totalEpisodes} ép.</span>
             <span aria-hidden="true"> · </span>
             <span>{weekSummary.totalChapters} chap.</span>
+            <span aria-hidden="true"> · </span>
+            <span>{weekSummary.totalReadingSessions} lect.</span>
+            <span aria-hidden="true"> · </span>
+            <span>
+              {weekSummary.totalMovies} {weekSummary.totalMovies > 1 ? 'films' : 'film'}
+            </span>
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EEF2EF] dark:bg-[#131916] self-start">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#EEF2EF] dark:bg-[#131916] self-start overflow-x-auto max-w-full">
           {(
             [
               ['total', 'Total'],
               ['episodes', 'Épisodes'],
               ['chapters', 'Chapitres'],
+              ['other', 'Lectures & Films'],
             ] as [ChartMetric, string][]
           ).map(([key, label]) => {
             const active = metric === key;
@@ -242,9 +273,11 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
       {inspectedBucket && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-[#5B6660] dark:text-[#94A19A] capitalize">
-            {activeIndex !== null ? inspectedBucket.fullLabel : `Aujourd’hui (${inspectedBucket.fullLabel})`}
+            {activeIndex !== null
+              ? inspectedBucket.fullLabel
+              : `Aujourd’hui (${inspectedBucket.fullLabel})`}
           </span>
-          <div className="flex items-center gap-2 font-mono tabular-nums text-[#18201C] dark:text-[#ECF0ED]">
+          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-[#18201C] dark:text-[#ECF0ED]">
             <span className="font-semibold text-[#2D5A47] dark:text-[#7BB89D]">
               {getValue(inspectedBucket)}{' '}
               {metric === 'episodes'
@@ -255,9 +288,13 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
                 ? inspectedBucket.chapters > 1
                   ? 'chapitres'
                   : 'chapitre'
+                : metric === 'other'
+                ? inspectedOther > 1
+                  ? 'lectures / films'
+                  : 'lecture / film'
                 : inspectedBucket.total > 1
-                ? 'unités'
-                : 'unité'}
+                ? 'entrées'
+                : 'entrée'}
             </span>
             {metric === 'total' && (
               <>
@@ -265,7 +302,20 @@ export const WeeklyJournalChart: React.FC<WeeklyJournalChartProps> = ({
                   ·
                 </span>
                 <span className="text-[#5B6660] dark:text-[#94A19A]">
-                  {inspectedBucket.episodes} ép. / {inspectedBucket.chapters} chap.
+                  {inspectedBucket.episodes} ép. / {inspectedBucket.chapters} chap. /{' '}
+                  {inspectedBucket.readingSessions} lect. / {inspectedBucket.movies}{' '}
+                  {inspectedBucket.movies > 1 ? 'films' : 'film'}
+                </span>
+              </>
+            )}
+            {metric === 'other' && (
+              <>
+                <span aria-hidden="true" className="text-[#8B9891]">
+                  ·
+                </span>
+                <span className="text-[#5B6660] dark:text-[#94A19A]">
+                  {inspectedBucket.readingSessions} lect. / {inspectedBucket.movies}{' '}
+                  {inspectedBucket.movies > 1 ? 'films' : 'film'}
                 </span>
               </>
             )}

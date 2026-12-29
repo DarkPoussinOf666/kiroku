@@ -1,0 +1,22 @@
+# VCS and local secrets
+.git/
+.env*
+!.env.example
+
+# Tests, coverage, and build caches
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo
+node_modules/.cache/
+.cache/
+.turbo/
+src/**/*.test.ts
+
+# Keep runtime artifacts unignored
+!node_modules/
+!dist/
+!server.js
+!drizzle/
+!firebase-applet-config.json
+!package.json

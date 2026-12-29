@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Clapperboard, Film, Sparkles, Tv } from 'lucide-react';
+import { BookOpen, Clapperboard, Film, Tv } from 'lucide-react';
 import type { MediaType } from '../types/media';
 import { buildCoverDisplayUrl, MEDIA_TYPE_LABELS } from '../types/media';
 

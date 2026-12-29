@@ -185,7 +185,7 @@ export function getRecapSitesForMedia(item: Pick<MediaItem, 'mediaType' | 'title
   const qWithCreator = encodeURIComponent(item.creator ? `${item.title} ${item.creator}` : item.title);
   const links: RecapSiteLink[] = [];
 
-  if (item.customRecapUrl) {
+  if (item.customRecapUrl && /^https?:\/\//i.test(item.customRecapUrl)) {
     links.push({
       name: 'Mon lien récap enregistré',
       description: 'Accès direct à la fiche ou au résumé que vous avez épinglé',
@@ -193,7 +193,7 @@ export function getRecapSitesForMedia(item: Pick<MediaItem, 'mediaType' | 'title
     });
   }
 
-  if (item.officialUrl) {
+  if (item.officialUrl && /^https?:\/\//i.test(item.officialUrl)) {
     links.push({
       name: 'Fiche catalogue officielle',
       description: 'Page source de référence avec métadonnées complètes',
