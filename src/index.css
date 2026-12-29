@@ -7,6 +7,31 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --brand-accent-light: #2D5A47;
+  --brand-accent-dark: #7BB89D;
+  --brand-accent: var(--brand-accent-light);
+
+  @media (prefers-color-scheme: dark) {
+    --brand-accent: var(--brand-accent-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --brand-accent: light-dark(var(--brand-accent-light), var(--brand-accent-dark));
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--brand-accent);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);

@@ -14,34 +14,11 @@ import {
   searchOfficialCatalog,
 } from './catalog.ts';
 
-interface PreviewCacheEntry {
-  expiresAt: number;
-  value: WebAutoFillPreview;
-}
+import { BoundedTtlCache } from './cache.ts';
+import { isSafeExternalUrl, safeFetchWithRedirectGuard } from './security.ts';
 
 const PREVIEW_CACHE_TTL_MS = 5 * 60 * 1000;
-const previewCache = new Map<string, PreviewCacheEntry>();
-
-function isSafeExternalUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host.startsWith('127.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      host.endsWith('.internal')
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
+const previewCache = new BoundedTtlCache<WebAutoFillPreview>(150, PREVIEW_CACHE_TTL_MS);
 
 function decodeHtmlEntities(str: string): string {
   return str
@@ -213,30 +190,32 @@ async function extractWebMetadataFromUrl(targetUrl: string): Promise<ExtractedUr
     return empty;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-
   try {
-    const res = await fetch(targetUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; KirokuPersonalTracker/1.0; +https://example.local)',
-        Accept: 'text/html,application/xhtml+xml',
+    const { response: res, buffer } = await safeFetchWithRedirectGuard(
+      targetUrl,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (compatible; KirokuPersonalTracker/1.0; +https://example.local)',
+          Accept: 'text/html,application/xhtml+xml',
+        },
       },
-      signal: controller.signal,
-    });
+      {
+        maxRedirects: 3,
+        maxBytes: 512 * 1024,
+        timeoutMs: 6000,
+      }
+    );
 
     if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
       return empty;
     }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('text/html')) {
-      await res.body?.cancel().catch(() => {});
       return empty;
     }
 
-    const html = (await res.text()).slice(0, 180000);
+    const html = buffer.toString('utf8').slice(0, 180000);
     const jsonLd = parseJsonLdBlocks(html);
 
     const ogImgMatch =
@@ -301,8 +280,6 @@ async function extractWebMetadataFromUrl(targetUrl: string): Promise<ExtractedUr
     };
   } catch {
     return empty;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -380,6 +357,7 @@ interface GeminiEnrichResult {
   seasonsBreakdown?: SeasonBreakdown[] | null;
   sources: WebSourceLink[];
   quotaExhausted?: boolean;
+  missingApiKey?: boolean;
 }
 
 function normalizeWorkStatus(raw: unknown): WorkStatus | null {
@@ -439,7 +417,7 @@ async function runGeminiWebExtraction(params: {
 }): Promise<GeminiEnrichResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return { sources: [] };
+    return { sources: [], missingApiKey: true };
   }
 
   const ai = new GoogleGenAI({
@@ -701,8 +679,8 @@ export async function autoEnrichMedia(input: {
     s: seed?.externalId || '',
   });
   const cached = previewCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.value;
+  if (cached) {
+    return cached;
   }
 
   // Step 1: Extract structured OpenGraph + Schema.org JSON-LD from URL if provided
@@ -828,7 +806,9 @@ export async function autoEnrichMedia(input: {
       ? Number(resolvedReleaseDate.slice(0, 4))
       : null);
 
-  const warning = webData.quotaExhausted
+  const warning = webData.missingApiKey
+    ? "Clé GEMINI_API_KEY non configurée : la fiche a été pré-remplie automatiquement via les catalogues officiels, Wikipédia et les métadonnées de la page."
+    : webData.quotaExhausted
     ? "Quota Gemini temporairement atteint : la fiche a été pré-remplie automatiquement via les catalogues officiels, Wikipédia et les métadonnées de la page. Vous pouvez vérifier/compléter ou vérifier votre clé API dans Settings > Secrets."
     : null;
 
@@ -864,11 +844,8 @@ export async function autoEnrichMedia(input: {
     warning,
   };
 
-  if (!webData.quotaExhausted) {
-    previewCache.set(cacheKey, {
-      value: preview,
-      expiresAt: Date.now() + PREVIEW_CACHE_TTL_MS,
-    });
+  if (!webData.quotaExhausted && !webData.missingApiKey) {
+    previewCache.set(cacheKey, preview);
   }
 
   return preview;

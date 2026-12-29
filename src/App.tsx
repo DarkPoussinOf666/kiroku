@@ -7,13 +7,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookMarked,
   Calendar,
-  Check,
   Compass,
   Download,
   ExternalLink,
   Library,
   Loader2,
   LogOut,
+  Monitor,
   Moon,
   Plus,
   Search,
@@ -29,6 +29,8 @@ import { CoverArt } from './components/CoverArt';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { WeeklyJournalChart } from './components/WeeklyJournalChart';
+import { useTheme } from './hooks/useTheme';
+import type { ThemePreference } from './hooks/useTheme';
 import type { MediaItem, MediaStatus, MediaType, UnitLog } from './types/media';
 import {
   getRecapSitesForMedia,
@@ -95,10 +97,7 @@ function getProgressPercent(item: MediaItem): number | null {
 const PersonalTrackerWorkspace: React.FC = () => {
   const { user, loading: authLoading, logOut, apiFetch } = useAuth();
 
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
-  });
+  const { preference: themePreference, systemDark, darkMode, setPreference: setThemePreference, toggleQuick: toggleThemeQuick } = useTheme();
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('current');
   const [categoryFilter, setCategoryFilter] = useState<'all' | MediaType>('all');
@@ -110,31 +109,75 @@ const PersonalTrackerWorkspace: React.FC = () => {
   const [logs, setLogs] = useState<UnitLog[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [offlineCacheNotice, setOfflineCacheNotice] = useState<string | null>(null);
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
   const [detailInitialTab, setDetailInitialTab] = useState<'progress' | 'ratings' | 'recap'>('progress');
   const [advancingId, setAdvancingId] = useState<number | null>(null);
 
+  const snapshotKey = user ? `kiroku:snapshot:${user.uid}` : null;
+
   useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    if (!snapshotKey || dataLoading) return;
+    if (offlineCacheNotice) return;
+    if (items.length === 0 && logs.length === 0) return;
+    try {
+      window.localStorage.setItem(
+        snapshotKey,
+        JSON.stringify({ savedAt: new Date().toISOString(), items, logs })
+      );
+    } catch {
+      // Ignore storage quota errors
     }
-  }, [darkMode]);
+  }, [snapshotKey, items, logs, dataLoading, offlineCacheNotice]);
 
   const loadWorkspace = useCallback(async () => {
     if (!user) return;
     setDataLoading(true);
     setDataError(null);
+    setOfflineCacheNotice(null);
     try {
       const data = await apiFetch<{ items: MediaItem[]; logs: UnitLog[] }>('/api/bootstrap');
-      setItems(data.items || []);
-      setLogs(data.logs || []);
+      const nextItems = data.items || [];
+      const nextLogs = data.logs || [];
+      setItems(nextItems);
+      setLogs(nextLogs);
+      try {
+        window.localStorage.setItem(
+          `kiroku:snapshot:${user.uid}`,
+          JSON.stringify({ savedAt: new Date().toISOString(), items: nextItems, logs: nextLogs })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
     } catch (err: any) {
-      setDataError(err.message || 'Impossible de charger votre espace personnel.');
+      let restored = false;
+      try {
+        const raw = window.localStorage.getItem(`kiroku:snapshot:${user.uid}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            savedAt?: string;
+            items?: MediaItem[];
+            logs?: UnitLog[];
+          };
+          if (Array.isArray(parsed.items) && Array.isArray(parsed.logs)) {
+            setItems(parsed.items);
+            setLogs(parsed.logs);
+            setOfflineCacheNotice(
+              `Mode hors-ligne ou serveur indisponible — affichage de votre dernière sauvegarde locale${
+                parsed.savedAt ? ` (${parsed.savedAt.slice(0, 10)})` : ''
+              }.`
+            );
+            restored = true;
+          }
+        }
+      } catch {
+        // Fall through to normal error banner
+      }
+      if (!restored) {
+        setDataError(err.message || 'Impossible de charger votre espace personnel.');
+      }
     } finally {
       setDataLoading(false);
     }
@@ -146,8 +189,20 @@ const PersonalTrackerWorkspace: React.FC = () => {
     } else {
       setItems([]);
       setLogs([]);
+      setOfflineCacheNotice(null);
     }
   }, [user, loadWorkspace]);
+
+  const handleLogOut = async () => {
+    if (snapshotKey) {
+      try {
+        window.localStorage.removeItem(snapshotKey);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    await logOut();
+  };
 
   const selectedItem = useMemo(
     () => items.find((i) => i.id === selectedItemId) || null,
@@ -492,7 +547,7 @@ const PersonalTrackerWorkspace: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setDarkMode((d) => !d)}
+                onClick={toggleThemeQuick}
                 aria-label={darkMode ? 'Activer le thème clair' : 'Activer le thème sombre'}
                 className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white dark:bg-[#181F1C] border border-[#DCE3DE] dark:border-[#26302B] text-[#49554F] dark:text-[#B5C2BB] hover:bg-[#EDF1EE] dark:hover:bg-[#222C27] transition-colors shrink-0"
               >
@@ -503,6 +558,22 @@ const PersonalTrackerWorkspace: React.FC = () => {
                 <PWAInstallButton compact />
               </div>
             </div>
+          </div>
+        )}
+
+        {offlineCacheNotice && (
+          <div
+            role="status"
+            className="rounded-2xl bg-[#FBF3E4] dark:bg-[#2F2617] border border-[#E6D1AE] dark:border-[#574527] px-4 py-3 text-sm text-[#6B4E1B] dark:text-[#EAD09E] flex items-center justify-between gap-4"
+          >
+            <span>{offlineCacheNotice}</span>
+            <button
+              type="button"
+              onClick={loadWorkspace}
+              className="px-3 py-1.5 rounded-lg bg-white/80 dark:bg-black/20 text-xs font-medium whitespace-nowrap"
+            >
+              Synchroniser
+            </button>
           </div>
         )}
 
@@ -544,7 +615,7 @@ const PersonalTrackerWorkspace: React.FC = () => {
                     </p>
                   </div>
                   <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#181F1C] border border-[#E4E8E3] dark:border-[#26302B]">
-                    <p className="text-xs text-[#5B6660] dark:text-[#94A19A]">Épisodes & chapitres notés</p>
+                    <p className="text-xs text-[#5B6660] dark:text-[#94A19A]">Entrées de suivi</p>
                     <p className="mt-1 font-mono tabular-nums text-2xl font-semibold">
                       {stats.logsCount}
                     </p>
@@ -1023,7 +1094,7 @@ const PersonalTrackerWorkspace: React.FC = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={logOut}
+                      onClick={handleLogOut}
                       className="min-h-[42px] px-4 py-2 rounded-xl border border-[#D8E0DA] dark:border-[#2C3933] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#F2F5F3] dark:hover:bg-[#222C27]"
                     >
                       <LogOut className="w-4 h-4" />
@@ -1052,17 +1123,40 @@ const PersonalTrackerWorkspace: React.FC = () => {
                     <div>
                       <p className="text-sm font-medium">Apparence visuelle</p>
                       <p className="text-xs text-[#5B6660] dark:text-[#94A19A]">
-                        Choisissez entre clarté papier du matin et mode lecture du soir.
+                        Suivez les préférences système ou figez le thème clair ou sombre.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setDarkMode((d) => !d)}
-                      className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D8E0DA] dark:border-[#2C3933] text-xs font-medium inline-flex items-center gap-2"
+                    <div
+                      role="group"
+                      aria-label="Préférence de thème"
+                      className="flex items-center gap-1 p-1 rounded-xl bg-[#E8EDE9] dark:bg-[#131916]"
                     >
-                      {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                      <span>{darkMode ? 'Passer en mode clair' : 'Passer en mode sombre'}</span>
-                    </button>
+                      {(
+                        [
+                          ['system', `Système (${systemDark ? 'sombre' : 'clair'})`, Monitor],
+                          ['light', 'Clair', Sun],
+                          ['dark', 'Sombre', Moon],
+                        ] as [ThemePreference, string, React.ElementType][]
+                      ).map(([pref, label, Icon]) => {
+                        const active = themePreference === pref;
+                        return (
+                          <button
+                            key={pref}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setThemePreference(pref)}
+                            className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'bg-white dark:bg-[#2A3731] text-[#18201C] dark:text-[#ECF0ED] shadow-xs'
+                                : 'text-[#5B6660] dark:text-[#94A19A] hover:text-[#18201C] dark:hover:text-[#ECF0ED]'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="pt-4 border-t border-[#EEF2EF] dark:border-[#242E29] flex flex-wrap items-center justify-between gap-4">
@@ -1103,77 +1197,33 @@ const PersonalTrackerWorkspace: React.FC = () => {
         aria-label="Navigation mobile"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/92 dark:bg-[#161D1A]/92 backdrop-blur-md border-t border-[#E4E8E3] dark:border-[#242E29] grid grid-cols-5 items-center px-1"
       >
-        <button
-          type="button"
-          onClick={() => setActiveSection('current')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeSection === 'current'
-              ? 'text-[#2D5A47] dark:text-[#7BB89D]'
-              : 'text-[#6B7871] dark:text-[#8E9C95]'
-          }`}
-        >
-          <BookMarked className="w-5 h-5" />
-          <span className="text-[10px] font-medium mt-0.5">En cours</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSection('library')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeSection === 'library'
-              ? 'text-[#2D5A47] dark:text-[#7BB89D]'
-              : 'text-[#6B7871] dark:text-[#8E9C95]'
-          }`}
-        >
-          <Library className="w-5 h-5" />
-          <span className="text-[10px] font-medium mt-0.5">Collection</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setIsAddOpen(true)}
-          aria-label="Ajouter un ouvrage"
-          className="min-h-[44px] flex flex-col items-center justify-center"
-        >
-          <span className="w-10 h-10 rounded-2xl bg-[#2D5A47] text-white flex items-center justify-center shadow-xs">
-            <Plus className="w-5 h-5" />
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSection('journal')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeSection === 'journal'
-              ? 'text-[#2D5A47] dark:text-[#7BB89D]'
-              : 'text-[#6B7871] dark:text-[#8E9C95]'
-          }`}
-        >
-          <Calendar className="w-5 h-5" />
-          <span className="text-[10px] font-medium mt-0.5">Journal</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSection(activeSection === 'recaps' ? 'profile' : 'recaps')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeSection === 'recaps' || activeSection === 'profile'
-              ? 'text-[#2D5A47] dark:text-[#7BB89D]'
-              : 'text-[#6B7871] dark:text-[#8E9C95]'
-          }`}
-        >
-          {activeSection === 'profile' ? (
-            <>
-              <UserIcon className="w-5 h-5" />
-              <span className="text-[10px] font-medium mt-0.5">Espace</span>
-            </>
-          ) : (
-            <>
-              <Compass className="w-5 h-5" />
-              <span className="text-[10px] font-medium mt-0.5">Récap</span>
-            </>
-          )}
-        </button>
+        {(
+          [
+            ['current', 'En cours', BookMarked],
+            ['library', 'Collection', Library],
+            ['journal', 'Journal', Calendar],
+            ['recaps', 'Récap', Compass],
+            ['profile', 'Espace', UserIcon],
+          ] as [ActiveSection, string, React.ElementType][]
+        ).map(([key, label, Icon]) => {
+          const active = activeSection === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setActiveSection(key)}
+              className={`min-h-[44px] flex flex-col items-center justify-center transition-colors ${
+                active
+                  ? 'text-[#2D5A47] dark:text-[#7BB89D]'
+                  : 'text-[#6B7871] dark:text-[#8E9C95]'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px] font-medium mt-0.5">{label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       {/* Modals */}

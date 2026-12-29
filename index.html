@@ -9,7 +9,20 @@
     <meta property="og:description" content="Application PWA personnelle et apaisante pour suivre vos livres, séries, films et mangas avec couvertures officielles, progression détaillée, notes par épisode ou chapitre et fiches récap." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#F7F8F6" />
+    <script>
+      try {
+        var stored = localStorage.getItem('color-scheme');
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        var valid = stored === 'light' || stored === 'dark' ? stored : 'light dark';
+        if (meta) meta.setAttribute('content', valid);
+        var isDark = valid === 'dark' || (valid === 'light dark' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', isDark);
+        var themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) themeMeta.setAttribute('content', isDark ? '#111614' : '#F7F8F6');
+      } catch (e) {}
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
