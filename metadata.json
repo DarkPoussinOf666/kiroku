@@ -1,0 +1,6 @@
+{
+  "name": "Kiroku — Carnet Culturel Personnel",
+  "description": "Application PWA personnelle et apaisante pour suivre vos livres, séries, films et mangas avec couvertures officielles, progression détaillée, notes par épisode ou chapitre et fiches récap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
